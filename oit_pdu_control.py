@@ -12,8 +12,94 @@ from pysnmp.hlapi.v1arch.asyncio import (
 )
 from pysnmp.proto.rfc1902 import OctetString
 
-# ========= CONFIG =========
-DEFAULT_PDUS = ["172.25.0.80, 172.25.0.81, 172.25.0.82, 172.25.0.83, 172.25.0.84, 172.25.0.85, 172.25.0.86, 172.25.0.87, 172.25.0.88, 172.25.0.89, 172.25.0.90, 172.25.0.91, 172.25.0.92, 172.25.0.93, 172.25.0.94, 172.25.0.95, 172.25.0.96, 172.25.0.97, 172.25.0.140, 172.25.0.141, 172.25.0.142, 172.25.0.143, 172.25.0.144, 172.25.0.145, 172.25.0.146, 172.25.0.147, 172.25.0.148, 172.25.0.149, 172.25.0.150, 172.25.0.151, 172.25.0.152, 172.25.0.153, 172.25.0.154, 172.25.0.155, 172.25.0.156, 172.25.0.157"]   # default PDUs if none passed with --pdu
+# ========= INVENTORY / CONFIG =========
+
+# Default PDUs if no --pdu or --group is given
+DEFAULT_PDUS = ["172.25.0.80"]
+
+# Inventory grouping: group name -> list of PDU IPs
+INVENTORY = {
+    # Example groups – EDIT THESE FOR YOUR ENV
+    "cont01": [
+        "172.25.0.80",
+        "172.25.0.81",
+        "172.25.0.82",
+        "172.25.0.83",
+        "172.25.0.84",
+        "172.25.0.85",
+        "172.25.0.86",
+        "172.25.0.87",
+        "172.25.0.88",
+        "172.25.0.89",
+        "172.25.0.90",
+        "172.25.0.91",
+        "172.25.0.92",
+        "172.25.0.93",
+        "172.25.0.94",
+        "172.25.0.95",
+        "172.25.0.96",
+        "172.25.0.97"
+        ],
+    "cont02": [
+        "172.25.0.140",
+        "172.25.0.141",
+        "172.25.0.142",
+        "172.25.0.143",
+        "172.25.0.144",
+        "172.25.0.145",
+        "172.25.0.146",
+        "172.25.0.147",
+        "172.25.0.148",
+        "172.25.0.149",
+        "172.25.0.150",
+        "172.25.0.151",
+        "172.25.0.152",
+        "172.25.0.153",
+        "172.25.0.154",
+        "172.25.0.155",
+        "172.25.0.156",
+        "172.25.0.157"
+        ],
+    # A convenience group that references all above
+    "all": [
+        "172.25.0.80",
+        "172.25.0.81",
+        "172.25.0.82",
+        "172.25.0.83",
+        "172.25.0.84",
+        "172.25.0.85",
+        "172.25.0.86",
+        "172.25.0.87",
+        "172.25.0.88",
+        "172.25.0.89",
+        "172.25.0.90",
+        "172.25.0.91",
+        "172.25.0.92",
+        "172.25.0.93",
+        "172.25.0.94",
+        "172.25.0.95",
+        "172.25.0.96",
+        "172.25.0.97",
+        "172.25.0.140",
+        "172.25.0.141",
+        "172.25.0.142",
+        "172.25.0.143",
+        "172.25.0.144",
+        "172.25.0.145",
+        "172.25.0.146",
+        "172.25.0.147",
+        "172.25.0.148",
+        "172.25.0.149",
+        "172.25.0.150",
+        "172.25.0.151",
+        "172.25.0.152",
+        "172.25.0.153",
+        "172.25.0.154",
+        "172.25.0.155",
+        "172.25.0.156",
+        "172.25.0.157"
+        ],
+}
 
 READ_COMMUNITY = "PDU-READ"
 WRITE_COMMUNITY = "PDU-WRITE"
@@ -187,6 +273,39 @@ async def all_on_pdu(dispatcher, ip: str, delay: float = DEFAULT_DELAY):
     print(f"[{ip}] ----- All-on complete -----")
 
 
+# ========= INVENTORY RESOLUTION =========
+def resolve_pdus(cli_pdus, cli_groups):
+    """
+    Merge PDUs from:
+      - explicit --pdu IPs
+      - each --group (lookup in INVENTORY)
+    If neither is given, fall back to DEFAULT_PDUS.
+    Returns a de-duplicated list preserving order.
+    """
+    resolved = []
+
+    # 1) from groups
+    if cli_groups:
+        for g in cli_groups:
+            if g not in INVENTORY:
+                raise SystemExit(f"Unknown group '{g}'. Known groups: {', '.join(INVENTORY.keys())}")
+            for ip in INVENTORY[g]:
+                if ip not in resolved:
+                    resolved.append(ip)
+
+    # 2) from explicit --pdu
+    if cli_pdus:
+        for ip in cli_pdus:
+            if ip not in resolved:
+                resolved.append(ip)
+
+    # 3) fallback
+    if not resolved:
+        resolved = list(DEFAULT_PDUS)
+
+    return resolved
+
+
 # ========= CLI / MAIN =========
 async def async_main():
     parser = argparse.ArgumentParser(
@@ -197,8 +316,15 @@ async def async_main():
         "--pdu",
         dest="pdus",
         action="append",
-        help="Target PDU IP. Use multiple --pdu for multiple PDUs. "
-             f"Defaults to {', '.join(DEFAULT_PDUS)} if omitted.",
+        help="Target PDU IP. Use multiple --pdu for multiple PDUs.",
+    )
+
+    parser.add_argument(
+        "--group",
+        dest="groups",
+        action="append",
+        help="Inventory group name (e.g., cont01, cont02, all). "
+             "Can be used multiple times.",
     )
 
     parser.add_argument(
@@ -234,12 +360,12 @@ async def async_main():
 
     args = parser.parse_args()
 
-    pdus = args.pdus if args.pdus else DEFAULT_PDUS
+    pdus = resolve_pdus(args.pdus, args.groups)
 
     # Validate outlet range for get/set
     if args.command in ("get", "set"):
         if len(pdus) != 1:
-            raise SystemExit("get/set requires exactly one --pdu")
+            raise SystemExit("get/set requires exactly one PDU (use --pdu or --group that resolves to one)")
         if not (1 <= args.outlet <= 24):
             raise SystemExit("Outlet must be between 1 and 24")
 
